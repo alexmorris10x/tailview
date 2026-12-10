@@ -4,7 +4,7 @@ Version 1, 2026-10-30. Owner: Alex. Update this file when features, pricing, per
 
 ## 1. The product in one minute
 
-Mac Remote (formerly TailView; renamed for App Store search on 2026-11-07, shipping in iOS 1.0.1) lets an iPhone or iPad view and control the owner's Mac over Tailscale, with Mac sound and optional microphone return. It is for people who need to return to a running Mac app away from the keyboard. The Mac host is free; iOS is a free download with a seven-day trial and a $9.99 US one-time permanent unlock. Both sides use Apache 2.0 source. Public release is in preparation, not approved or available merely because an App Store record exists.
+Mac Remote (formerly TailView; renamed for App Store search on 2026-11-07, shipping in iOS 1.0.1) lets an iPhone or iPad view and control the owner's Mac over Tailscale, with Mac sound on the device and the device microphone on the Mac. It is for people who need to return to a running Mac app away from the keyboard. The Mac host is free; iOS is a free download with a seven-day trial and a $9.99 US one-time permanent unlock. Both sides use Apache 2.0 source. Public release is in preparation, not approved or available merely because an App Store record exists.
 
 ## 2. Premise and hook
 
@@ -46,7 +46,7 @@ The app is named **Mac Remote**: App Store name "Mac Remote Desktop & Control", 
 
 ## 9. Rules for anyone changing it
 
-Sharing starts only after Mac consent; remote control also requires explicit consent on both sides and macOS Accessibility. Microphone return and automatic Mac audio routing start off. Pause persists, revocation removes access, and pairing codes expire after five minutes/first use. Never embed real credentials, claim always-direct networking, or treat source availability as an audit. Preserve Dev/Release identities and verify purchases through StoreKit.
+Sharing starts only after Mac consent; remote control also requires explicit consent on both sides and macOS Accessibility. Audio is on by default with no settings: when a paired viewer connects, Mac sound plays on the device and the device microphone reaches the Mac (through BlackHole 2ch, selected as the Mac's input while a paired viewer is connected and restored afterwards). Both recover on their own after interruptions, route changes and reconnects. The viewer bar has one Mic mute and one Speaker mute per session; audio moves to whichever paired device is opened. Pause persists, revocation removes access, and pairing codes expire after five minutes/first use. Never embed real credentials, claim always-direct networking, or treat source availability as an audit. Preserve Dev/Release identities and verify purchases through StoreKit.
 
 ## 10. Features
 
@@ -56,7 +56,7 @@ Sharing starts only after Mac consent; remote control also requires explicit con
 | Trial, permanent unlock, restore, stream expiry | Implemented; Apple runtime acceptance pending | `PurchaseAccess.swift`, `Shared/TrialAccessRules.swift`, `StreamAccessGate.swift` |
 | Main-screen view and two paired viewers | Implemented | `ScreenCapture.swift`, `VideoServer.swift`, `RemoteScreenView.swift` |
 | Pointer, keyboard, modifiers, text paste, window controls | Implemented behind consent | `ControlInjector.swift`, `RemoteKeyboardInput.swift`, `ViewerView.swift` |
-| One audio owner, Mac sound, optional microphone/route recovery; mic follows iOS input (AirPods/headset) unless Settings › Always use iPhone microphone | Implemented | `AudioRoutingController.swift`, `AudioSink.swift`, `ViewerModel.swift` |
+| One audio owner (the device last opened), Mac sound and microphone always on with automatic recovery; mic follows iOS input (AirPods/headset) | Implemented | `AudioRoutingController.swift`, `AudioSink.swift`, `ViewerModel.swift` |
 | Widgets, Live Activity, advanced display controls | Implemented with OS limits | `LiveActivity/`, `LiveControls/`, `MacHost/DisplayControl/` |
 | App Store rating request: when the third remote session lasting 2+ minutes ends with the app in front, at most once per app version; never over the purchase, trial or expired-access screens | Implemented (1.0.1) | `IOSViewer/ReviewPrompt.swift`, `ViewerView.swift` |
 | Contact Alex (app standard part 9): Settings › Support is the second section, with "Tell me anything: a bug, a wish, a complaint. I read every message and ship fixes fast.", **Message Alex on Telegram** (https://t.me/alexmorris10x), a copyable Support ID (StoreKit `appTransactionID` on iOS 18.4+, else the original ID of the first purchase; hidden when neither exists), **Copy Support Details** (app, version and build, iOS, device model, purchase state, Support ID), Support and Privacy Policy. Mac Remote Access carries the same Telegram link beside Support | Implemented (1.0.1, build 65) | `IOSViewer/ContactAlex.swift`, `ViewerView.swift`, `PurchaseView.swift` |
@@ -64,7 +64,7 @@ Sharing starts only after Mac consent; remote control also requires explicit con
 
 ## 11. Screens
 
-Mac setup shows Tailscale, Screen Recording, **Start sharing**, control consent, optional audio routing, and paired-device revocation. iOS setup permits **Pair Mac** before access purchase. **Mac Remote Access** contains trial, localized permanent price, and **Restore Purchases**. The connected viewer has the remote screen, toolbar, and audio controls; Settings owns consent, automatic audio, and lock-screen preferences. The keyboard button remains tappable when control is unavailable: it offers explicit device consent or explains the Mac control and Accessibility requirements. Keyboard focus resumes after settings and purchase sheets, and the button reflects the visible software keyboard.
+Mac setup shows Tailscale, Screen Recording, **Start sharing**, BlackHole 2ch only when it is missing, control consent, and paired-device revocation; no audio options or diagnostic status lines. iOS setup permits **Pair Mac** before access purchase. **Mac Remote Access** contains trial, localized permanent price, and **Restore Purchases**. The connected viewer has the remote screen, toolbar, and the Mic and Speaker mutes; Settings owns consent and lock-screen preferences, with no audio options or status lines. The keyboard button remains tappable when control is unavailable: it offers explicit device consent or explains the Mac control and Accessibility requirements. Keyboard focus resumes after settings and purchase sheets, and the button reflects the visible software keyboard.
 
 ## 12. Quality bar
 

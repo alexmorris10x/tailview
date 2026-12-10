@@ -169,6 +169,8 @@ final class ViewerModel: ObservableObject {
     // The host's microphoneState packet grants both audio directions to one
     // paired viewer. Wait for it before activating an iOS audio session.
     @Published private(set) var audioRouteAllowed = false
+    /// The first audio grant on a connection made in the foreground.
+    private var requestAudioIfDenied = false
     private var inputRouteName = "iPhone microphone"
 
     init() {
@@ -227,19 +229,15 @@ final class ViewerModel: ObservableObject {
                 self.macAudioStatus = "Audio paused by an interruption"
             } else {
                 let rawOptions = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                // iOS may omit shouldResume, but a foreground app is free to
-                // restart its own audio, so only wait for the user in the background.
-                self.audioInterrupted = !AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume) &&
-                    UIApplication.shared.applicationState != .active
+                // Audio that is on comes back on its own, whatever iOS suggests.
+                // If the background refuses it, opening the app resumes it.
+                self.audioInterrupted = false
                 self.audioRecoveryAttempts = 0
                 // iOS may have woken TailView for this, with the network still
                 // coming back; don't let the first failures pause it.
                 self.reconnectBackoff.restartBackgroundGrace()
                 DiagnosticLog.note("Audio interruption ended; shouldResume: \(AVAudioSession.InterruptionOptions(rawValue: rawOptions).contains(.shouldResume)), connected: \(self.isConnected), waiting for user: \(self.audioInterrupted)")
-                if self.audioInterrupted {
-                    self.microphoneStatus = "Return to Mac Remote or tap Mic to resume audio"
-                    self.macAudioStatus = "Return to Mac Remote or tap Speaker to resume audio"
-                } else if self.isConnected {
+                if self.isConnected {
                     self.scheduleAudioRouteRecovery()
                 } else { self.keepAudioRunning() }
             }
@@ -334,7 +332,7 @@ final class ViewerModel: ObservableObject {
         isControlAllowed = allowed && hostAllowsControl && streamAccess.permits()
     }
 
-    func pair(host: String, code: String, name: String, startMicrophoneOnConnect: Bool = false,
+    func pair(host: String, code: String, name: String, startMicrophoneOnConnect: Bool = true,
               startMacAudioOnConnect: Bool = true) {
         guard PairingRequest.validCode(code) else {
             status = "Enter the current session code shown on the Mac"
@@ -352,7 +350,7 @@ final class ViewerModel: ObservableObject {
         }
     }
 
-    func connect(profile: SavedMac, startMicrophoneOnConnect: Bool = false,
+    func connect(profile: SavedMac, startMicrophoneOnConnect: Bool = true,
                  startMacAudioOnConnect: Bool = true) {
         guard connection == nil, !isReconnecting, streamAccess.permits() else { return }
         reconnectProfile = profile
@@ -597,6 +595,11 @@ final class ViewerModel: ObservableObject {
             scheduleReconnect()
             return
         }
+        if canTakeAudio {
+            // Audio follows the device that is open.
+            takeAudio()
+            return
+        }
         guard isConnected, audioRouteAllowed else { return }
         audioInterrupted = false
         audioRecoveryAttempts = 0
@@ -695,6 +698,7 @@ final class ViewerModel: ObservableObject {
                     case .saved, .pair: self.isPairedSession = true
                     }
                     self.status = "Viewing Mac screen"
+                    self.requestAudioIfDenied = UIApplication.shared.applicationState == .active
                     if self.startMacAudioAfterConnect {
                         self.startMacAudioAfterConnect = false
                         self.macAudioWanted = true
@@ -1045,21 +1049,19 @@ final class ViewerModel: ObservableObject {
 
     private func ensureAudioEngine(inputRequired: Bool) throws -> AVAudioEngine {
         let session = AVAudioSession.sharedInstance()
-        if let engine, engine.isRunning, UIApplication.shared.applicationState != .active,
+        if let engine, engine.isRunning,
            session.category == .playAndRecord || (!inputRequired && session.category == .playback) {
-            // Already configured and active. In the background iOS refuses
-            // to re-activate ('!int'), so doing it anyway right after a
-            // dictation interruption failed Mac sound and the recovery then
-            // stopped the microphone that had just resumed. In the foreground
-            // re-activate as before, in case iOS deactivated the session.
+            // Already configured and active. Configuring again re-negotiates
+            // the route: with AirPods each second configure in a rebuild was
+            // followed by category changes and an interruption, and in the
+            // background iOS refuses to re-activate ('!int').
             return engine
         }
         if inputRequired {
             // A2DP permits Bluetooth output while the built-in mic is active.
             // Without defaultToSpeaker, starting the mic switches an iPhone's
             // playback to its quiet receiver. Headphones still take precedence.
-            // Unless iPhone-only is on, HFP lets AirPods or another headset
-            // be the microphone.
+            // HFP lets AirPods or another headset be the microphone.
             try session.setCategory(.playAndRecord, mode: .default,
                                     options: AVAudioSession.CategoryOptions([.allowBluetoothA2DP, .defaultToSpeaker, .mixWithOthers])
                                         .union(MicInput.bluetoothOptions))
@@ -1257,7 +1259,8 @@ final class ViewerModel: ObservableObject {
 
     private var audioNeedsRecovery: Bool {
         (microphoneCanRecover && !isMicrophoneOn) || (macAudioWanted && !isMacAudioOn) ||
-            engine?.isRunning != true || activeRouteSignature != currentAudioRouteSignature()
+            engine?.isRunning != true || activeRouteSignature != currentAudioRouteSignature() ||
+            (isMicrophoneOn && AVAudioSession.sharedInstance().category != .playAndRecord)
     }
 
     private var microphoneCanRecover: Bool {
@@ -1368,13 +1371,6 @@ final class ViewerModel: ObservableObject {
         scheduleAudioRouteRecovery()
     }
 
-    /// Settings › Always use iPhone microphone changed: restart a running
-    /// capture so the new input applies now.
-    func applyMicrophoneInputChoice() {
-        guard isMicrophoneOn else { return }
-        restartMicrophone(reason: "Switching microphone input")
-    }
-
     /// The microphone is unmuted but no voice is being sent: another device
     /// owns audio, or capture is waiting, failed, or restarting.
     var microphoneNeedsAttention: Bool {
@@ -1435,6 +1431,11 @@ final class ViewerModel: ObservableObject {
 
     private func setAudioRouteAllowed(_ allowed: Bool) {
         audioRouteAllowed = allowed
+        // Opened on this device while another one has audio: move it here.
+        if requestAudioIfDenied {
+            requestAudioIfDenied = false
+            if !allowed, UIApplication.shared.applicationState == .active { takeAudio() }
+        }
         microphoneGate.setConnection(allowed ? connection : nil)
         if allowed {
             // Audio kept running through the outage may have stopped, and
@@ -1512,7 +1513,6 @@ final class ViewerModel: ObservableObject {
             macAudioGeneration &+= 1
             macAudioPlayer?.stop()
             queuedMacAudioFrames = 0
-            MicInput.applyPreferredInput(session)
             let outputRouteName = session.currentRoute.outputs.first?.portName ?? "Unknown output"
             inputRouteName = (session.currentRoute.inputs.first?.portName ?? "Unknown input") + " → " + outputRouteName
             #if DEBUG
@@ -1656,7 +1656,9 @@ final class ViewerModel: ObservableObject {
         packetLock.lock()
         let now = ProcessInfo.processInfo.systemUptime
         microphoneCallbackAt = now
-        if peak > 0 { microphoneSilentSince = nil }
+        // -100 dBFS. A microphone another audio client has taken can
+        // deliver faint noise rather than exact zeros.
+        if peak > 0.00001 { microphoneSilentSince = nil }
         else if microphoneSilentSince == nil { microphoneSilentSince = now }
         #if DEBUG
         let firstNonSilentInput = peak > 0.002 && !didReportNonSilentInput
@@ -1875,20 +1877,11 @@ final class ViewerModel: ObservableObject {
     }
 }
 
-/// Settings › Microphone. Off (default): the microphone iOS picks sends to the
-/// Mac (AirPods or another headset when connected). On: the iPhone's built-in
-/// microphone always sends, even with a headset connected.
+/// The microphone iOS picks sends to the Mac: AirPods or another headset
+/// when connected, otherwise the device's own.
 enum MicInput {
-    static let iPhoneOnlyKey = "iPhoneMicrophoneOnly"
-    static var iPhoneOnly: Bool { UserDefaults.standard.bool(forKey: iPhoneOnlyKey) }
     static var bluetoothOptions: AVAudioSession.CategoryOptions {
-        if iPhoneOnly { return [] }
         if #available(iOS 26.0, *) { return [.allowBluetoothHFP, .bluetoothHighQualityRecording] }
         return [.allowBluetooth]
-    }
-    /// Call after setting the category: pins the built-in mic, or leaves the choice to iOS.
-    static func applyPreferredInput(_ session: AVAudioSession) {
-        let builtIn = iPhoneOnly ? session.availableInputs?.first { $0.portType == .builtInMic } : nil
-        try? session.setPreferredInput(builtIn)
     }
 }

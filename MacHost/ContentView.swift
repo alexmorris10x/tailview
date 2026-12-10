@@ -37,10 +37,6 @@ struct ContentView: View {
 
             LabeledContent("Access", value: host.status)
             LabeledContent("Viewer", value: host.viewerStatus)
-            LabeledContent("Viewer link", value: host.linkStatus)
-            LabeledContent("Microphone", value: host.microphoneStatus)
-            LabeledContent("Mac sound", value: host.systemAudioStatus)
-            LabeledContent("Mac audio routing", value: host.audioRoutingStatus)
             LabeledContent("Remote control", value: host.isControlEnabled ? "Allowed" : host.controlStatus)
 
             if host.isSharing {
@@ -129,6 +125,16 @@ struct ContentView: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                if !host.isBlackHoleInstalled {
+                    Divider()
+                    Label("4. Install BlackHole 2ch for the microphone", systemImage: "mic")
+                        .font(.headline)
+                    Text("Mac sound already plays on your device. To use your device's microphone in Mac apps, install the free BlackHole 2ch driver, then check setup again.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Link("Get BlackHole 2ch", destination: URL(string: "https://existential.audio/blackhole/")!)
+                }
                 HStack {
                     Button("Check setup again") { Task { await host.refreshSetup() } }
                         .disabled(host.isCheckingSetup)
@@ -155,23 +161,6 @@ struct ContentView: View {
                 if host.allowsRemoteControl && !host.hasAccessibilityPermission {
                     Button("Allow Accessibility…") { host.requestControlPermission() }
                 }
-                Divider()
-                Toggle("Automatically route audio for the remote microphone", isOn: Binding(
-                    get: { host.automaticAudioRouting },
-                    set: { host.setAutomaticAudioRouting($0) }
-                ))
-                Text("While a paired viewer is connected, sends its microphone through BlackHole 2ch, selects BlackHole as the Mac’s default input, and keeps output on speakers or headphones to avoid feedback. Mac Remote restores your previous input and output when you disconnect, pause, quit, or turn this off.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("BlackHole is an optional, separate installation. Screen viewing and Mac sound work without it, with your Mac’s audio selections unchanged.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Link("Get BlackHole 2ch", destination: URL(string: "https://existential.audio/blackhole/")!)
-                Text("One viewer at a time handles Mac sound and microphone. Choose Audio device in the iPhone or iPad app to switch.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(6)

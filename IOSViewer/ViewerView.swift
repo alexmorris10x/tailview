@@ -1,5 +1,4 @@
 import Combine
-import AVKit
 import StoreKit
 import SwiftUI
 
@@ -10,10 +9,7 @@ struct ViewerView: View {
     @AppStorage("preferredMacID") private var preferredMacID = ""
     @AppStorage("alignScreenToTop") private var alignScreenToTop = false
     @AppStorage("reverseScrollDirection") private var reverseScrollDirection = false
-    @AppStorage("microphoneOnConnect") private var microphoneOnConnect = false
-    @AppStorage(MicInput.iPhoneOnlyKey) private var iPhoneMicOnly = false
     @AppStorage("remoteControlConsent") private var remoteControlConsent = false
-    @AppStorage("macAudioOnConnect") private var macAudioOnConnect = true
     @AppStorage("lockScreenControls") private var lockScreenControls = true
     @State private var code = ""
     @State private var profileName = "My Mac"
@@ -33,7 +29,7 @@ struct ViewerView: View {
     @State private var keyboardUserHidden = false
     @State private var keyboardFocusRequest = 0
     @State private var nativeKeyboardVisible = false
-    @State private var microphoneSessionEnabled = false
+    @State private var microphoneSessionEnabled = true
     @State private var macAudioSessionEnabled = true
     @State private var screenZoom: CGFloat = 1
     @State private var screenOffset = CGSize.zero
@@ -188,12 +184,6 @@ struct ViewerView: View {
         .onChange(of: screenZoom) { _, value in
             if value <= 1.01 { isPanningView = false }
         }
-        .onChange(of: microphoneOnConnect) { _, enabled in
-            guard viewer.isConnected else { return }
-            microphoneSessionEnabled = enabled
-            if enabled { viewer.startMicrophone() }
-            else { viewer.stopMicrophone() }
-        }
         // Lock-screen controls can change either direction.
         .onChange(of: viewer.microphoneEnabled) { _, enabled in
             if viewer.isConnected { microphoneSessionEnabled = enabled }
@@ -202,12 +192,6 @@ struct ViewerView: View {
             if viewer.isConnected { macAudioSessionEnabled = enabled }
         }
         .onChange(of: lockScreenControls) { _, _ in viewer.refreshLiveControls() }
-        .onChange(of: macAudioOnConnect) { _, enabled in
-            guard viewer.isConnected else { return }
-            macAudioSessionEnabled = enabled
-            if enabled { viewer.startMacAudio() }
-            else { viewer.stopMacAudio() }
-        }
         .onChange(of: scenePhase) { _, phase in
             DiagnosticLog.note("Scene phase: \(phase)")
             access.setForeground(phase == .active)
@@ -335,8 +319,8 @@ struct ViewerView: View {
                         guard access.streamAllowed else { showPurchase = true; return }
                         automaticConnection = true
                         if let profile = preferredProfile {
-                            viewer.connect(profile: profile, startMicrophoneOnConnect: microphoneOnConnect,
-                                           startMacAudioOnConnect: macAudioOnConnect)
+                            viewer.connect(profile: profile, startMicrophoneOnConnect: true,
+                                           startMacAudioOnConnect: true)
                         }
                     }
                     .buttonStyle(.borderedProminent)
@@ -422,15 +406,14 @@ struct ViewerView: View {
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("tailview.pairing-code")
             Toggle("Enable keyboard and pointer control", isOn: $remoteControlConsent)
-            Toggle("Send this device’s microphone on connect", isOn: $microphoneOnConnect)
-            Text("Microphone audio is sent to your Mac only when enabled and permitted. The Mac must separately allow remote control and microphone routing. You can change these choices in Settings.")
+            Text("Mac sound plays here and this device’s microphone reaches your Mac. Use Mic and Speaker in the bar to mute either one.")
                 .font(.caption).foregroundStyle(.secondary)
             Button(access.streamAllowed ? "Pair and connect" : "Pair Mac") {
                 viewer.pair(host: macAddress.trimmingCharacters(in: .whitespacesAndNewlines),
                             code: code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
                             name: profileName,
-                            startMicrophoneOnConnect: microphoneOnConnect,
-                            startMacAudioOnConnect: macAudioOnConnect)
+                            startMicrophoneOnConnect: true,
+                            startMacAudioOnConnect: true)
             }
             .buttonStyle(.borderedProminent)
             .accessibilityIdentifier("tailview.pair")
@@ -472,15 +455,11 @@ struct ViewerView: View {
                     if microphoneSessionEnabled { viewer.startMicrophone() }
                     else { viewer.stopMicrophone() }
                 } label: {
-                    BarIcon(!microphoneSessionEnabled ? "mic.slash.fill"
-                            : viewer.microphoneNeedsAttention ? "mic.badge.xmark" : "mic.fill")
+                    BarIcon(microphoneSessionEnabled ? "mic.fill" : "mic.slash.fill")
                 }
-                // Orange: unmuted but not sending. Muting and unmuting retries.
-                .tint(!microphoneSessionEnabled ? Color.red
-                      : viewer.microphoneNeedsAttention ? Color.orange : nil)
+                .tint(microphoneSessionEnabled ? nil : Color.red)
                 .accessibilityLabel(microphoneSessionEnabled ? "Mute microphone" : "Unmute microphone")
-                .accessibilityValue(!microphoneSessionEnabled ? "Muted"
-                                    : viewer.microphoneNeedsAttention ? "Not sending: \(viewer.microphoneStatus)" : "On")
+                .accessibilityValue(microphoneSessionEnabled ? "On" : "Muted")
                 .accessibilityHint("Controls voice sent to the Mac when this device owns audio")
                 .accessibilityIdentifier("tailview.microphoneMuteButton")
                 Button {
@@ -721,8 +700,8 @@ struct ViewerView: View {
                                 guard access.streamAllowed else { return }
                                 automaticConnection = true
                                 viewer.disconnect()
-                                viewer.connect(profile: profile, startMicrophoneOnConnect: microphoneOnConnect,
-                                               startMacAudioOnConnect: macAudioOnConnect)
+                                viewer.connect(profile: profile, startMicrophoneOnConnect: true,
+                                               startMacAudioOnConnect: true)
                                 showSettings = false
                             }
                             Spacer()
@@ -736,15 +715,6 @@ struct ViewerView: View {
                         showSettings = false
                     }
                 }
-                Section("Audio device") {
-                    if viewer.canTakeAudio {
-                        Button("Use audio on this device") { viewer.takeAudio() }
-                        Text("Moves both Mac sound and microphone input here. The other device keeps its screen and controls.")
-                    } else if viewer.isConnected {
-                        Text("This device has the audio route.")
-                    }
-                    Text("Use Mic and Speaker in the floating bar to mute either direction for this connection.")
-                }
                 Section("Lock screen") {
                     Toggle("Show lock screen controls", isOn: $lockScreenControls)
                     Text("Controls remain available while intentional audio is running. Muting stops that audio direction. If both are off, iOS may suspend the connection; open Mac Remote to reconnect or turn audio back on.")
@@ -752,28 +722,6 @@ struct ViewerView: View {
                 Section("Remote control") {
                     Toggle("Enable keyboard and pointer control", isOn: $remoteControlConsent)
                     Text("The Mac must also allow remote control. Turning this off keeps screen viewing available and stops input from this device.")
-                }
-                Section("Microphone") {
-                    Toggle("Connect microphone automatically", isOn: $microphoneOnConnect)
-                    Toggle("Always use iPhone microphone", isOn: $iPhoneMicOnly)
-                        .onChange(of: iPhoneMicOnly) { _, _ in viewer.applyMicrophoneInputChoice() }
-                    Text("Off: the microphone iOS picks sends to the Mac, such as your AirPods when they're connected. On: the iPhone's own microphone always sends.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("Sends this device’s microphone to the Mac. This requires microphone permission here and optional BlackHole setup and consent on the Mac.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text(viewer.microphoneStatus)
-                    Text(viewer.inputLevelStatus)
-                }
-                Section("Mac sound") {
-                    Toggle("Hear Mac sound automatically", isOn: $macAudioOnConnect)
-                    Text(viewer.macAudioStatus)
-                    Text(viewer.macAudioOutputStatus)
-                    HStack {
-                        Text("Choose audio output")
-                        Spacer()
-                        AudioOutputPicker()
-                            .frame(width: 44, height: 44)
-                    }
                 }
                 Section("Screen") {
                     Toggle("Align screen to top", isOn: $alignScreenToTop)
@@ -788,21 +736,6 @@ struct ViewerView: View {
                     Text("Mac Remote \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                #if DEBUG
-                Section("Microphone input test") {
-                    Button("Record-only microphone check") { viewer.runRecorderTest(isolated: true) }
-                    Text(viewer.debugStatus)
-                }
-                Section("Speaker output test") {
-                    Button("Play speaker test tone") { viewer.runSpeakerTest() }
-                        .disabled(viewer.isMicrophoneOn || viewer.isMacAudioOn)
-                    Text(viewer.speakerTestStatus)
-                }
-                Section("Transport test") {
-                    Button("Send generated audio") { viewer.sendSyntheticAudioTest() }
-                        .disabled(!viewer.isConnected)
-                }
-                #endif
             }
             .navigationTitle("Settings")
             .toolbar {
@@ -833,8 +766,8 @@ struct ViewerView: View {
         guard access.streamAllowed, scenePhase == .active, automaticConnection, !showPairing, !diagnosticLaunch,
               !viewer.isConnected, !viewer.isConnecting, !viewer.isReconnecting,
               let profile = preferredProfile, !viewer.rejectedMacIDs.contains(profile.id) else { return }
-        viewer.connect(profile: profile, startMicrophoneOnConnect: microphoneOnConnect,
-                       startMacAudioOnConnect: macAudioOnConnect)
+        viewer.connect(profile: profile, startMicrophoneOnConnect: true,
+                       startMacAudioOnConnect: true)
     }
 
     private func sendPointer(_ kind: ControlCommand.Kind) {
@@ -1162,14 +1095,3 @@ private extension ControlCommand.Modifier {
     }
 }
 
-private struct AudioOutputPicker: UIViewRepresentable {
-    func makeUIView(context: Context) -> AVRoutePickerView {
-        let picker = AVRoutePickerView()
-        picker.tintColor = .systemBlue
-        picker.activeTintColor = .systemBlue
-        picker.prioritizesVideoDevices = false
-        return picker
-    }
-
-    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
-}

@@ -22,7 +22,10 @@ final class HostModel: ObservableObject {
     @Published private(set) var isPaused = false
     @Published private(set) var sharingWasEnabled = false
     @Published private(set) var allowsRemoteControl = false
-    @Published private(set) var automaticAudioRouting = false
+    /// Mac sound and the viewer's microphone are always on: while a paired
+    /// viewer is connected the Mac's input is BlackHole 2ch, fed by its mic.
+    let automaticAudioRouting = true
+    @Published private(set) var isBlackHoleInstalled = true
     @Published private(set) var hasScreenRecordingPermission = false
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var tailscaleStatus = "Checking Tailscale…"
@@ -52,7 +55,6 @@ final class HostModel: ObservableObject {
         pairedStore = store
         consent = HostConsent(hasPairedDevices: (try? store.list().isEmpty) == false)
         allowsRemoteControl = consent.remoteControlAllowed
-        automaticAudioRouting = consent.automaticAudioRoutingEnabled
         sharingWasEnabled = consent.sharingEnabled
         audioRoutingStatus = audioRouting.status
         audioRouting.onStatus = { [weak self] in self?.audioRoutingStatus = $0 }
@@ -339,13 +341,6 @@ final class HostModel: ObservableObject {
         else { controlStatus = "Ready · control starts when a paired viewer connects" }
     }
 
-    func setAutomaticAudioRouting(_ enabled: Bool) {
-        consent.automaticAudioRoutingEnabled = enabled
-        automaticAudioRouting = enabled
-        audioRouting.setEnabled(enabled)
-        updateMicrophoneRouting()
-    }
-
     private func updateMicrophoneRouting() {
         guard let server else { updateMicrophoneStatus(); return }
         guard automaticAudioRouting else {
@@ -357,11 +352,13 @@ final class HostModel: ObservableObject {
         guard microphoneSink == nil else { return }
         do {
             let sink = try AudioSink.blackHole()
+            isBlackHoleInstalled = true
             microphoneSink = sink
             server.setAudioSink(sink)
             microphoneStatus = "Ready through BlackHole 2ch"
         } catch {
             server.setAudioSink(nil)
+            isBlackHoleInstalled = false
             microphoneStatus = "Install BlackHole 2ch separately, then check setup again"
         }
     }
@@ -379,6 +376,8 @@ final class HostModel: ObservableObject {
         hasScreenRecordingPermission = CGPreflightScreenCaptureAccess()
         synchronizeControlPermission()
         applyTailscaleSetup(await TailscaleSetup.check())
+        isBlackHoleInstalled = (try? CoreAudioRoutingBackend().devices())?
+            .contains { $0.isBlackHole && $0.hasInput } ?? isBlackHoleInstalled
         if isSharing { updateMicrophoneRouting() }
     }
 
